@@ -1,7 +1,7 @@
 // CS2 Nuke server — transfers + profile storage + version check + player market. Zero dependencies, Node 18+.
 // Run:  node server.js        Env: PORT, DB_FILE, MIN_PROTO (default 3), TRUST_PROXY=1 (when behind Fly/Railway/Render/nginx)
 const http=require('http'),fs=require('fs'),crypto=require('crypto'),path=require('path');
-const PORT=+process.env.PORT||3000;
+const PORT=+process.env.PORT||+process.env.SERVER_PORT||3000;
 const DB=process.env.DB_FILE||path.join(__dirname,'db.json');
 const MIN_PROTO=+process.env.MIN_PROTO||3;
 const TRUST_PROXY=process.env.TRUST_PROXY==='1';
@@ -24,12 +24,11 @@ function clientIp(req){
   if(TRUST_PROXY){
     const f=req.headers['fly-client-ip'];if(f)return String(f);
     const x=String(req.headers['x-forwarded-for']||'').split(',').map(s=>s.trim()).filter(Boolean);
-    if(x.length)return x[x.length-1];   // the entry added by our own proxy, not the client-supplied first one
+    if(x.length)return x[x.length-1];
   }
   return req.socket.remoteAddress||'';
 }
-// --- brute force protection per account code ---
-// keyed by IP+code so an attacker cannot lock a victim out from another address
+// --- brute force protection, keyed by IP+code so an attacker cannot lock a victim out from another address ---
 const fails=new Map();let curIp='';
 const fk=code=>curIp+'|'+code;
 function locked(code){const f=fails.get(fk(code));return !!(f&&f.until&&Date.now()<f.until)}
@@ -167,7 +166,7 @@ const routes={
   }
 };
 http.createServer((req,res)=>{
-  const ip=clientIp(req);curIp=ip;
+  const ip=clientIp(req);
   if(req.method==='OPTIONS')return send(res,204,{});
   if(req.url==='/'||req.url==='/api/ping')return send(res,200,{ok:true,name:'cs2nuke-server',min:MIN_PROTO});
   if(limited(ip))return send(res,429,{error:'rate'});
@@ -180,6 +179,6 @@ http.createServer((req,res)=>{
     if(big)return;
     let j;try{j=JSON.parse(body||'{}')}catch(e){return send(res,400,{error:'json'})}
     if(!j||typeof j!=='object')return send(res,400,{error:'json'});
-    try{const [st,o]=h(j);send(res,st,o)}catch(e){console.error(e);send(res,500,{error:'server'})}
+    try{curIp=ip;const [st,o]=h(j);send(res,st,o)}catch(e){console.error(e);send(res,500,{error:'server'})}
   });
 }).listen(PORT,()=>console.log('cs2nuke server on :'+PORT+' (min protocol '+MIN_PROTO+', trust proxy '+TRUST_PROXY+')'));
